@@ -37,6 +37,9 @@ go run . --help
 - npm: `package.json`、`package-lock.json`，以及 npm/pnpm workspace 匹配到的 `package.json`
 - Python: `pyproject.toml`
 - Rust: `Cargo.toml`、`Cargo.lock`
+- Xcode: `project.yml`（XcodeGen）中的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`，以及 `*.xcodeproj/project.pbxproj` 中的同名 build settings
+
+Xcode 的 `MARKETING_VERSION` 写入 `bump next` 计算出的版本；`CURRENT_PROJECT_VERSION` 会在现有最大整数基础上递增，找不到时从 `1` 开始。`bump set` 默认会更新所有已发现的版本文件，只想更新 Xcode 时使用 `--type xcode`。
 
 ## Taskfile 远程更新
 

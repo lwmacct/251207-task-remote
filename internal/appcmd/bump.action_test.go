@@ -358,6 +358,167 @@ dependencies = [
 	}
 }
 
+func TestBumpSetUpdatesXcodeGenProjectYAML(t *testing.T) {
+	cwd := t.TempDir()
+	projectYAML := `name: Sample
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+targets:
+  Sample:
+    type: application
+    platform: macOS
+    settings:
+      base:
+        MARKETING_VERSION: "0.1.0"
+`
+	if err := os.WriteFile(filepath.Join(cwd, "project.yml"), []byte(projectYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := New().Run(context.Background(), []string{
+		"251207-task-remote", "bump", "set", "--type", "xcode", "--cwd", cwd, "v0.2.260101",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := os.ReadFile(filepath.Join(cwd, "project.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(next)
+	if strings.Count(content, `MARKETING_VERSION: "0.2.260101"`) != 2 {
+		t.Fatalf("MARKETING_VERSION was not updated everywhere:\n%s", content)
+	}
+	if !strings.Contains(content, `CURRENT_PROJECT_VERSION: "2"`) {
+		t.Fatalf("CURRENT_PROJECT_VERSION was not incremented:\n%s", content)
+	}
+	if !strings.Contains(content, `SWIFT_VERSION: "6.0"`) {
+		t.Fatalf("unrelated setting was modified:\n%s", content)
+	}
+	if !strings.Contains(content, "name: Sample") {
+		t.Fatalf("project.yml layout changed:\n%s", content)
+	}
+}
+
+func TestBumpSetUpdatesXcodePBXProj(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, "Sample.xcodeproj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pbx := `/* Begin PBXProject section */
+		29B97313F5F88AE200A5AC58 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = 29B97314F5F88AE200A5AC58 /* Build configuration list for PBXProject "Sample" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 29B97312F5F88AE200A5AC58;
+			productRefGroup = 29B97316F5F88AE200A5AC58 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+			);
+		};
+/* End PBXProject section */
+
+/* Begin XCBuildConfiguration section */
+		29B97316F5F88AE200A5AC58 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 7;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+`
+	if err := os.WriteFile(filepath.Join(cwd, "Sample.xcodeproj", "project.pbxproj"), []byte(pbx), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := New().Run(context.Background(), []string{
+		"251207-task-remote", "bump", "set", "--type", "xcode", "--cwd", cwd, "v0.2.260101",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := os.ReadFile(filepath.Join(cwd, "Sample.xcodeproj", "project.pbxproj"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(next)
+	if !strings.Contains(content, "MARKETING_VERSION = 0.2.260101;") {
+		t.Fatalf("MARKETING_VERSION was not updated:\n%s", content)
+	}
+	if !strings.Contains(content, "CURRENT_PROJECT_VERSION = 8;") {
+		t.Fatalf("CURRENT_PROJECT_VERSION was not incremented:\n%s", content)
+	}
+	if !strings.Contains(content, `PRODUCT_NAME = "$(TARGET_NAME)";`) {
+		t.Fatalf("unrelated build setting was modified:\n%s", content)
+	}
+}
+
+func TestBumpSetXcodeMissingFiles(t *testing.T) {
+	err := New().Run(context.Background(), []string{
+		"251207-task-remote", "bump", "set", "--type", "xcode", "--cwd", t.TempDir(), "v1.2.3",
+	})
+	if err == nil || !strings.Contains(err.Error(), "Xcode project version files not found") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBumpSetAutoIgnoresMissingXcodeFiles(t *testing.T) {
+	err := New().Run(context.Background(), []string{
+		"251207-task-remote", "bump", "set", "--cwd", t.TempDir(), "v1.2.3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBumpSetXcodeKeepsMissingBuildNumber(t *testing.T) {
+	cwd := t.TempDir()
+	projectYAML := `settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+`
+	if err := os.WriteFile(filepath.Join(cwd, "project.yml"), []byte(projectYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := New().Run(context.Background(), []string{
+		"251207-task-remote", "bump", "set", "--type", "xcode", "--cwd", cwd, "v0.2.260101",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := os.ReadFile(filepath.Join(cwd, "project.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(next)
+	if !strings.Contains(content, `MARKETING_VERSION: "0.2.260101"`) {
+		t.Fatalf("MARKETING_VERSION was not updated:\n%s", content)
+	}
+	if strings.Contains(content, "CURRENT_PROJECT_VERSION") {
+		t.Fatalf("CURRENT_PROJECT_VERSION should not be invented:\n%s", content)
+	}
+}
+
 func TestBumpNextZeroMajorRule(t *testing.T) {
 	tests := []struct {
 		name   string

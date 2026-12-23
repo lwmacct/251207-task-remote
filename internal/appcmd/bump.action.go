@@ -57,6 +57,8 @@ func setVersion(cwdValue string, versionType string, version string) error {
 			next, err = collectPythonVersionEdits(cwd, normalized, explicit)
 		case "rust":
 			next, err = collectRustVersionEdits(cwd, normalized, explicit)
+		case "xcode":
+			next, err = collectXcodeVersionEdits(cwd, normalized, explicit)
 		default:
 			return fmt.Errorf("unsupported version type: %s", typ)
 		}
@@ -80,13 +82,13 @@ type versionFileEdit struct {
 }
 
 func requestedVersionTypes(versionType string) ([]string, bool, error) {
-	if versionType == "npm" || versionType == "python" || versionType == "rust" {
+	if versionType == "npm" || versionType == "python" || versionType == "rust" || versionType == "xcode" {
 		return []string{versionType}, true, nil
 	}
 	if versionType != "all" && versionType != "auto" {
 		return nil, false, fmt.Errorf("unsupported version type: %s", versionType)
 	}
-	return []string{"npm", "python", "rust"}, false, nil
+	return []string{"npm", "python", "rust", "xcode"}, false, nil
 }
 
 func dedupeVersionFileEdits(edits []versionFileEdit) []versionFileEdit {
@@ -470,6 +472,151 @@ func collectRustVersionEdits(cwd string, version string, require bool) ([]versio
 	}
 
 	return edits, nil
+}
+
+var (
+	xcodeYAMLMarketingVersionPattern = regexp.MustCompile(`(?m)^(\s*)MARKETING_VERSION:\s*["']?([^"'\n#]*?)["']?\s*(#.*)?$`)
+	xcodeYAMLBuildVersionPattern     = regexp.MustCompile(`(?m)^(\s*)CURRENT_PROJECT_VERSION:\s*["']?([^"'\n#]*?)["']?\s*(#.*)?$`)
+	xcodePBXMarketingVersionPattern  = regexp.MustCompile(`(?m)^(\s*)MARKETING_VERSION\s*=\s*([^;]*);\s*(.*)$`)
+	xcodePBXBuildVersionPattern      = regexp.MustCompile(`(?m)^(\s*)CURRENT_PROJECT_VERSION\s*=\s*([^;]*);\s*(.*)$`)
+)
+
+// collectXcodeVersionEdits updates MARKETING_VERSION and increments
+// CURRENT_PROJECT_VERSION in XcodeGen project.yml files and raw Xcode
+// project.pbxproj files. XcodeGen's project.yml is the source of truth when
+// present; pbxproj support covers projects that are not generated.
+func collectXcodeVersionEdits(cwd string, version string, require bool) ([]versionFileEdit, error) {
+	type xcodeFile struct {
+		path    string
+		content string
+		yaml    bool
+	}
+
+	var files []xcodeFile
+	projectYAMLPath := filepath.Join(cwd, "project.yml")
+	if content, err := os.ReadFile(projectYAMLPath); err == nil {
+		files = append(files, xcodeFile{path: projectYAMLPath, content: string(content), yaml: true})
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	pbxPaths, err := filepath.Glob(filepath.Join(cwd, "*.xcodeproj", "project.pbxproj"))
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(pbxPaths)
+	for _, path := range pbxPaths {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, xcodeFile{path: path, content: string(content)})
+	}
+
+	if len(files) == 0 {
+		if require {
+			return nil, fmt.Errorf("Xcode project version files not found in %s", cwd)
+		}
+		return nil, nil
+	}
+
+	// Use one build number across every Xcode file so all targets stay in
+	// sync. Increment the largest existing integer; fall back to 1.
+	maxBuild := 0
+	hasBuild := false
+	for _, file := range files {
+		buildPattern := xcodePBXBuildVersionPattern
+		if file.yaml {
+			buildPattern = xcodeYAMLBuildVersionPattern
+		}
+		if build, ok := xcodeBuildNumber(file.content, buildPattern); ok {
+			hasBuild = true
+			if build > maxBuild {
+				maxBuild = build
+			}
+		}
+	}
+	nextBuild := "1"
+	if hasBuild {
+		nextBuild = strconv.Itoa(maxBuild + 1)
+	}
+
+	foundMarketing := false
+	edits := make([]versionFileEdit, 0, len(files))
+	for _, file := range files {
+		content := file.content
+		if file.yaml {
+			if next, ok := xcodeReplaceYAMLKey(content, "MARKETING_VERSION", version, xcodeYAMLMarketingVersionPattern); ok {
+				foundMarketing = true
+				content = next
+			}
+			if next, ok := xcodeReplaceYAMLKey(content, "CURRENT_PROJECT_VERSION", nextBuild, xcodeYAMLBuildVersionPattern); ok {
+				content = next
+			}
+		} else {
+			if next, ok := xcodeReplacePBXKey(content, "MARKETING_VERSION", version, xcodePBXMarketingVersionPattern); ok {
+				foundMarketing = true
+				content = next
+			}
+			if next, ok := xcodeReplacePBXKey(content, "CURRENT_PROJECT_VERSION", nextBuild, xcodePBXBuildVersionPattern); ok {
+				content = next
+			}
+		}
+		if content != file.content {
+			edits = append(edits, versionFileEdit{path: file.path, content: []byte(content)})
+		}
+	}
+
+	if !foundMarketing {
+		if require {
+			return nil, fmt.Errorf("MARKETING_VERSION not found in Xcode project files under %s", cwd)
+		}
+		return nil, nil
+	}
+	return edits, nil
+}
+
+func xcodeBuildNumber(content string, pattern *regexp.Regexp) (int, bool) {
+	submatch := pattern.FindStringSubmatch(content)
+	if submatch == nil {
+		return 0, false
+	}
+	value := strings.Trim(strings.TrimSpace(submatch[2]), `"'`)
+	build, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, false
+	}
+	return build, true
+}
+
+func xcodeReplaceYAMLKey(content string, key string, value string, pattern *regexp.Regexp) (string, bool) {
+	found := false
+	next := pattern.ReplaceAllStringFunc(content, func(match string) string {
+		found = true
+		submatch := pattern.FindStringSubmatch(match)
+		indent := submatch[1]
+		comment := submatch[3]
+		if comment != "" {
+			return fmt.Sprintf("%s%s: %q %s", indent, key, value, comment)
+		}
+		return fmt.Sprintf("%s%s: %q", indent, key, value)
+	})
+	return next, found
+}
+
+func xcodeReplacePBXKey(content string, key string, value string, pattern *regexp.Regexp) (string, bool) {
+	found := false
+	next := pattern.ReplaceAllStringFunc(content, func(match string) string {
+		found = true
+		submatch := pattern.FindStringSubmatch(match)
+		indent := submatch[1]
+		comment := submatch[3]
+		if comment != "" {
+			return fmt.Sprintf("%s%s = %s; %s", indent, key, value, comment)
+		}
+		return fmt.Sprintf("%s%s = %s;", indent, key, value)
+	})
+	return next, found
 }
 
 func nextVersion(cwdValue string, level string, tag string, _ string, date string) (string, error) {
