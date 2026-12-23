@@ -43,7 +43,7 @@ tasks:
       TIME_NOW:
         sh: echo "chore $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S %Z')"
     env:
-      TASK_COMMIT_MESSAGE: '{{.CLI_ARGS | default .TIME_NOW}}'
+      TASK_COMMIT_MESSAGE: "{{.CLI_ARGS | default .TIME_NOW | trimPrefix \"'\" | trimSuffix \"'\" }}"
     cmds:
       - task: pre-commit:install
       - |
