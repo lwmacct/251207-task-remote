@@ -16,6 +16,7 @@ func New() *cli.Command {
 		Commands: []*cli.Command{
 			version.Command,
 			bumpCommand(),
+			changelogCommand(),
 			lockCommand(),
 			gitCommand(),
 		},

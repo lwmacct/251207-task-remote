@@ -131,7 +131,7 @@ tasks:
   tag:next:
     desc: "按照项目版本规则创建并推送新标签"
     summary: |
-      计算并推送新版本标签，自动更新支持的版本文件并提交
+      计算并推送新版本标签, 自动更新支持的版本文件并提交
 
       用法:
         task git:tag:next -- [版本模式] [提交信息]
@@ -163,17 +163,28 @@ tasks:
         task git:tag:next -- major "重大更新"    # v2.0.0
         task git:tag:next -- patch              # v1.2.4
 
+      CHANGELOG 校验规则 (存在版本段落时):
+        - 新版本必须是第一个已发布段落 (## [x.y.z]), 版本号忽略前导 v
+        - [Unreleased] 段落不计为已发布版本
+        - 目标版本段落必须至少包含一条内容
+        - 目标版本不能重复出现
+        - 已发布版本必须按从新到旧排列
+        - 段落日期存在时必须合法且不能晚于今天
+        - 没有 CHANGELOG.md 或没有任何版本段落时跳过校验
+
       执行流程:
-        1. 更新当前项目中支持的版本文件
-        2. 提交并推送更改
-        3. 创建 annotated tag
-        4. 推送 tag 到远程仓库
+        1. 校验 CHANGELOG.md 是否已包含新版本
+        2. 更新当前项目中支持的版本文件
+        3. 提交并推送更改
+        4. 创建 annotated tag
+        5. 推送 tag 到远程仓库
     vars:
       VERSION_LEVEL: '{{index (splitList " " .CLI_ARGS) 0 | default "3"}}'
       TAG_MESSAGE: '{{slice (splitList " " .CLI_ARGS) 1 | join " "}}'
       GIT_TAG_NEXT:
         sh: '{{.TASK_REMOTE_CLI}} bump next "{{.VERSION_LEVEL}}"'
     cmds:
+      - '{{.TASK_REMOTE_CLI}} changelog check "{{.GIT_TAG_NEXT}}"'
       - '{{.TASK_REMOTE_CLI}} bump set "{{.GIT_TAG_NEXT}}"'
       - task: push
         vars:

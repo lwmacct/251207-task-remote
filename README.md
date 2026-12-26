@@ -29,6 +29,7 @@ go run . --help
 ## 能力
 
 - 版本递增与版本文件更新
+- CHANGELOG 发版状态校验
 - lockfile 派生内容生成，用于 CI cache key，不修改真实 lockfile
 - Git 默认分支、临时分支名、备份分支名等辅助输出
 
@@ -40,6 +41,25 @@ go run . --help
 - Xcode: `project.yml`（XcodeGen）中的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`，以及 `*.xcodeproj/project.pbxproj` 中的同名 build settings
 
 Xcode 的 `MARKETING_VERSION` 写入 `bump next` 计算出的版本；`CURRENT_PROJECT_VERSION` 会在现有最大整数基础上递增，找不到时从 `1` 开始。`bump set` 默认会更新所有已发现的版本文件，只想更新 Xcode 时使用 `--type xcode`。
+
+## CHANGELOG 校验
+
+`changelog check <version>` 用于打 tag 前校验 `CHANGELOG.md` 是否处于可发版状态:
+
+- 新版本必须是第一个已发布段落, 支持 `## [x.y.z] - YYYY-MM-DD`, `## [x.y.z](url) (YYYY-MM-DD)`, `## x.y.z - YYYY-MM-DD`
+- 版本号忽略前导 `v`, 例如 `v0.7.261226` 匹配 `## [0.7.261226]`
+- `[Unreleased]` / `未发布` 段落不计为已发布版本
+- 目标版本段落必须至少包含一条内容, 且不能重复出现
+- 已发布版本必须按从新到旧排列
+- 段落日期存在时必须合法且不能晚于今天
+- HTML 注释和代码块中的标题会被忽略
+- 不存在 `CHANGELOG.md` 或没有任何版本段落时跳过校验; 传 `--require` 可强制要求存在可用 changelog
+
+```bash
+251207-task-remote changelog check v0.7.261226
+```
+
+`task git:tag:next` 会在更新版本文件前自动执行该校验.
 
 ## Taskfile 远程更新
 
